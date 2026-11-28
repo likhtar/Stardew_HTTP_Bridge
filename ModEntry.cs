@@ -69,6 +69,8 @@ namespace Stardew_HTTP_Bridge
 
         private Dictionary<string, (string QualifiedId, int Stack, int Quality)[]> _geodeLootMetaCache = new();
         private Dictionary<string, (string QualifiedId, int Stack, int Quality)[]> _boxLootMetaCache = new();
+        private Dictionary<string, (int BundleCount, bool Museum)[]> _geodeBadgeCache = new();
+        private Dictionary<string, (int BundleCount, bool Museum)[]> _boxBadgeCache = new();
         private int _bundleCacheTick = -100;
         private readonly Dictionary<string, List<(int Count, int MinQuality)>> _neededBundleItems = new();
         private bool _bundlesDisabled = false;
@@ -945,12 +947,12 @@ namespace Stardew_HTTP_Bridge
                     string geodeId = _geodeItems[i].QualifiedItemId;
                     string label = GetGeodeLabel(_geodeItems[i]);
                     var lootArr = _geodeLootCache[geodeId];
-                    var metaArr = _geodeLootMetaCache[geodeId];
+                    _geodeBadgeCache.TryGetValue(geodeId, out var badgeArr);
                     for (int step = 0; step < lootArr.Length; step++)
                     {
                         var (lootText, _) = lootArr[step];
-                        var meta = metaArr[step];
-                        float w = iconW + font.MeasureString($"{label}: {lootText}").X + GetLootBadgesWidth(font, meta.QualifiedId, meta.Quality);
+                        var badge = badgeArr != null && step < badgeArr.Length ? badgeArr[step] : default;
+                        float w = iconW + font.MeasureString($"{label}: {lootText}").X + GetLootBadgesWidth(font, badge.BundleCount, badge.Museum);
                         maxW = Math.Max(maxW, w);
                     }
                 }
@@ -1011,8 +1013,8 @@ namespace Stardew_HTTP_Bridge
                     Color lootColor = rare ? Color.Gold : Color.White;
                     string lineText = $"{label}: {lootText}";
                     Utility.drawTextWithShadow(b, lineText, font, new Vector2(geodeTextX, y), lootColor);
-                    var meta = _geodeLootMetaCache[geodeId][step];
-                    DrawLootBadges(b, font, geodeTextX + font.MeasureString(lineText).X + 6f, y, meta.QualifiedId, meta.Quality);
+                    var badge = _geodeBadgeCache.TryGetValue(geodeId, out var badgeArr) && step < badgeArr.Length ? badgeArr[step] : default;
+                    DrawLootBadges(b, font, geodeTextX + font.MeasureString(lineText).X + 6f, y, badge.BundleCount, badge.Museum);
                     y += lineH;
                 }
                 y += 8;
@@ -1092,6 +1094,7 @@ namespace Stardew_HTTP_Bridge
             {
                 Game1.stats.GeodesCracked = orig;
             }
+            RebuildBadgeCaches();
         }
 
         private void DrawMysteryBoxPanel(SpriteBatch b)
@@ -1122,12 +1125,12 @@ namespace Stardew_HTTP_Bridge
                 string boxId = _boxItems[i].QualifiedItemId;
                 string label = GetBoxLabel(_boxItems[i]);
                 var lootArr = _boxLootCache[boxId];
-                var metaArr = _boxLootMetaCache[boxId];
+                _boxBadgeCache.TryGetValue(boxId, out var badgeArr);
                 for (int step = 0; step < lootArr.Length; step++)
                 {
                     var (lootText, _) = lootArr[step];
-                    var meta = metaArr[step];
-                    float w = iconW + font.MeasureString($"{label}: {lootText}").X + GetLootBadgesWidth(font, meta.QualifiedId, meta.Quality);
+                    var badge = badgeArr != null && step < badgeArr.Length ? badgeArr[step] : default;
+                    float w = iconW + font.MeasureString($"{label}: {lootText}").X + GetLootBadgesWidth(font, badge.BundleCount, badge.Museum);
                     maxW = Math.Max(maxW, w);
                 }
             }
@@ -1170,8 +1173,8 @@ namespace Stardew_HTTP_Bridge
                     Color lootColor = rare ? Color.Gold : Color.White;
                     string lineText = $"{label}: {lootText}";
                     Utility.drawTextWithShadow(b, lineText, font, new Vector2(iconTextX, y), lootColor);
-                    var meta = _boxLootMetaCache[boxId][step];
-                    DrawLootBadges(b, font, iconTextX + font.MeasureString(lineText).X + 6f, y, meta.QualifiedId, meta.Quality);
+                    var badge = _boxBadgeCache.TryGetValue(boxId, out var badgeArr) && step < badgeArr.Length ? badgeArr[step] : default;
+                    DrawLootBadges(b, font, iconTextX + font.MeasureString(lineText).X + 6f, y, badge.BundleCount, badge.Museum);
                     y += lineH;
                 }
                 y += 8;
@@ -1254,11 +1257,12 @@ namespace Stardew_HTTP_Bridge
                 if (!hadBook) Game1.player.mailReceived.Remove("GotMysteryBook");
                 Game1.stats.Set("MysteryBoxesOpened", orig);
             }
+            RebuildBadgeCaches();
         }
 
         private void RefreshBundleNeededCache()
         {
-            if (Game1.ticks - _bundleCacheTick < 30 && _bundleCacheTick >= 0) return;
+            if (_bundleCacheTick >= 0 && Game1.ticks - _bundleCacheTick < 30) return;
             _bundleCacheTick = Game1.ticks;
 
             bool joja = Game1.MasterPlayer.mailReceived.Contains("JojaMember");
@@ -1266,48 +1270,77 @@ namespace Stardew_HTTP_Bridge
                 || Game1.MasterPlayer.hasCompletedCommunityCenter();
             _bundlesDisabled = joja || ccComplete;
             _neededBundleItems.Clear();
-            if (_bundlesDisabled) return;
 
-            foreach (var kvp in Game1.netWorldState.Value.BundleData)
+            if (!_bundlesDisabled)
             {
-                string[] keyParts = kvp.Key.Split('/');
-                if (keyParts.Length < 2 || !int.TryParse(keyParts[1], out int bundleIndex)) continue;
-
-                if (!Game1.netWorldState.Value.Bundles.TryGetValue(bundleIndex, out bool[]? slots) || slots == null)
-                    continue;
-
-                string[] valParts = kvp.Value.Split('/');
-                if (valParts.Length < 3) continue;
-
-                string[] tokens = ArgUtility.SplitBySpace(valParts[2]);
-                if (tokens.Length % 3 != 0) continue;
-
-                int slotCount = tokens.Length / 3;
-                for (int s = 0; s < slotCount; s++)
+                foreach (var kvp in Game1.netWorldState.Value.BundleData)
                 {
-                    if (s < slots.Length && slots[s]) continue;
+                    string[] keyParts = kvp.Key.Split('/');
+                    if (keyParts.Length < 2 || !int.TryParse(keyParts[1], out int bundleIndex)) continue;
 
-                    string rawId = tokens[s * 3];
-                    if (rawId.StartsWith("-")) continue;
-                    if (!int.TryParse(tokens[s * 3 + 1], out int count) || count <= 0) continue;
-                    if (!int.TryParse(tokens[s * 3 + 2], out int minQuality)) continue;
+                    if (!Game1.netWorldState.Value.Bundles.TryGetValue(bundleIndex, out bool[]? slots) || slots == null)
+                        continue;
 
-                    if (!_neededBundleItems.TryGetValue(rawId, out var list))
+                    string[] valParts = kvp.Value.Split('/');
+                    if (valParts.Length < 3) continue;
+
+                    string[] tokens = ArgUtility.SplitBySpace(valParts[2]);
+                    if (tokens.Length % 3 != 0) continue;
+
+                    int slotCount = tokens.Length / 3;
+                    for (int s = 0; s < slotCount; s++)
                     {
-                        list = new List<(int Count, int MinQuality)>();
-                        _neededBundleItems[rawId] = list;
+                        if (s < slots.Length && slots[s]) continue;
+
+                        string rawId = tokens[s * 3];
+                        if (rawId.StartsWith("-")) continue;
+                        if (!int.TryParse(tokens[s * 3 + 1], out int count) || count <= 0) continue;
+                        if (!int.TryParse(tokens[s * 3 + 2], out int minQuality)) continue;
+
+                        if (!_neededBundleItems.TryGetValue(rawId, out var list))
+                        {
+                            list = new List<(int Count, int MinQuality)>();
+                            _neededBundleItems[rawId] = list;
+                        }
+                        list.Add((count, minQuality));
                     }
-                    list.Add((count, minQuality));
                 }
+            }
+
+            RebuildBadgeCaches();
+        }
+
+        private void RebuildBadgeCaches()
+        {
+            RebuildBadgeCache(_geodeLootMetaCache, _geodeBadgeCache);
+            RebuildBadgeCache(_boxLootMetaCache, _boxBadgeCache);
+        }
+
+        private void RebuildBadgeCache(
+            Dictionary<string, (string QualifiedId, int Stack, int Quality)[]> metaCache,
+            Dictionary<string, (int BundleCount, bool Museum)[]> badgeCache)
+        {
+            badgeCache.Clear();
+            foreach (var kvp in metaCache)
+            {
+                var entries = new (int BundleCount, bool Museum)[kvp.Value.Length];
+                for (int step = 0; step < kvp.Value.Length; step++)
+                {
+                    var meta = kvp.Value[step];
+                    if (string.IsNullOrEmpty(meta.QualifiedId)) continue;
+
+                    Item? probe = ItemRegistry.Create(meta.QualifiedId);
+                    if (probe == null) continue;
+
+                    entries[step] = (GetBundleNeededCount(probe, meta.Quality), IsNeededForMuseum(probe));
+                }
+                badgeCache[kvp.Key] = entries;
             }
         }
 
-        private int GetBundleNeededCount(string qualifiedId, int quality)
+        private int GetBundleNeededCount(Item probe, int quality)
         {
-            if (_bundlesDisabled || string.IsNullOrEmpty(qualifiedId) || _neededBundleItems.Count == 0) return 0;
-
-            Item? probe = ItemRegistry.Create(qualifiedId);
-            if (probe == null) return 0;
+            if (_bundlesDisabled || _neededBundleItems.Count == 0) return 0;
 
             int total = 0;
             foreach (var kvp in _neededBundleItems)
@@ -1322,10 +1355,8 @@ namespace Stardew_HTTP_Bridge
             return total;
         }
 
-        private bool IsNeededForMuseum(string qualifiedId)
+        private bool IsNeededForMuseum(Item probe)
         {
-            if (string.IsNullOrEmpty(qualifiedId)) return false;
-
             if (Game1.getLocationFromName("ArchaeologyHouse") is not LibraryMuseum museum)
             {
                 if (!_museumWarned)
@@ -1336,37 +1367,30 @@ namespace Stardew_HTTP_Bridge
                 return false;
             }
 
-            if (LibraryMuseum.HasDonatedArtifact(qualifiedId)) return false;
-
-            Item? probe = ItemRegistry.Create(qualifiedId);
-            return probe != null && museum.isItemSuitableForDonation(probe);
+            return museum.isItemSuitableForDonation(probe);
         }
 
-        private float GetLootBadgesWidth(SpriteFont font, string qualifiedId, int quality)
+        private float GetLootBadgesWidth(SpriteFont font, int bundleCount, bool museum)
         {
-            if (string.IsNullOrEmpty(qualifiedId)) return 0f;
-
             float width = 0f;
-            int bundleCount = GetBundleNeededCount(qualifiedId, quality);
             if (bundleCount > 0)
             {
                 width += 6f + font.MeasureString($"Б×{bundleCount}").X + 10f;
             }
-            if (IsNeededForMuseum(qualifiedId))
+            if (museum)
             {
                 width += 6f + font.MeasureString("Г").X + 10f;
             }
             return width;
         }
 
-        private void DrawLootBadges(SpriteBatch b, SpriteFont font, float x, float y, string qualifiedId, int quality)
+        private void DrawLootBadges(SpriteBatch b, SpriteFont font, float x, float y, int bundleCount, bool museum)
         {
-            if (string.IsNullOrEmpty(qualifiedId)) return;
+            if (bundleCount <= 0 && !museum) return;
 
             var pixel = GetPixelTexture(b);
             float curX = x;
 
-            int bundleCount = GetBundleNeededCount(qualifiedId, quality);
             if (bundleCount > 0)
             {
                 string text = $"Б×{bundleCount}";
@@ -1378,7 +1402,7 @@ namespace Stardew_HTTP_Bridge
                 curX += boxW + 6f;
             }
 
-            if (IsNeededForMuseum(qualifiedId))
+            if (museum)
             {
                 string text = "Г";
                 Vector2 size = font.MeasureString(text);
