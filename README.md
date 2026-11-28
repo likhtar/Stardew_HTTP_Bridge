@@ -138,7 +138,7 @@ Unlock conditions for islands (checked by `GameStateQuery.CheckConditions` for r
 
 ## Multiplayer Sync Configuration
 
-> **Note:** Synchronization logic for skills, tools, and seasonal starter seeds will be implemented in upcoming steps. Currently only the configuration schema and connection queue stub are present.
+> **Note:** Skill synchronization on join (`SyncSkillsOnJoin`, raise-only to match host levels and XP) is now active. Tool and seasonal starter seed synchronization will be implemented in upcoming steps.
 
 | Field | Default | Purpose |
 |---|---|---|

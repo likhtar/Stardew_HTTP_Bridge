@@ -37,6 +37,7 @@ namespace Stardew_HTTP_Bridge
         private ModConfig _config = null!;
         private readonly ConcurrentQueue<CommandPayload> _commandQueue = new();
         private readonly ConcurrentQueue<long> _pendingJoins = new();
+        private readonly Dictionary<long, int> _joinAttempts = new();
         private readonly Random _random = new();
         private int _reverseTicks = 0;
         private bool _reverseActive = false;
@@ -171,6 +172,77 @@ namespace Stardew_HTTP_Bridge
             Monitor.Log($"[Multiplayer] Гравець {e.Peer.PlayerID} підключився, додано в чергу синхронізації.", LogLevel.Info);
         }
 
+        private void ProcessPendingJoins()
+        {
+            if (!Context.IsMainPlayer) return;
+
+            int n = _pendingJoins.Count;
+            for (int i = 0; i < n; i++)
+            {
+                if (!_pendingJoins.TryDequeue(out long id)) break;
+
+                Farmer? farmer = Game1.GetPlayer(id);
+                bool ready = farmer != null && Game1.otherFarmers.ContainsKey(id) && !string.IsNullOrEmpty(farmer.homeLocation.Value);
+
+                if (!ready)
+                {
+                    _joinAttempts.TryGetValue(id, out int attempts);
+                    attempts++;
+                    if (attempts < 600)
+                    {
+                        _joinAttempts[id] = attempts;
+                        _pendingJoins.Enqueue(id);
+                    }
+                    else
+                    {
+                        _joinAttempts.Remove(id);
+                        Monitor.Log($"[Multiplayer] Гравець {id} не став готовим за 600 спроб, синхронізацію скасовано.", LogLevel.Warn);
+                    }
+                    continue;
+                }
+
+                _joinAttempts.Remove(id);
+                if (_config.SyncSkillsOnJoin)
+                {
+                    SyncSkills(farmer!);
+                }
+            }
+        }
+
+        private void SyncSkills(Farmer guest)
+        {
+            Farmer host = Game1.player;
+            var skills = new (string Name, Netcode.NetInt HostLevel, Netcode.NetInt GuestLevel, int XpIndex)[]
+            {
+                ("Фермерство", host.farmingLevel, guest.farmingLevel, 0),
+                ("Рибалка", host.fishingLevel, guest.fishingLevel, 1),
+                ("Збиральство", host.foragingLevel, guest.foragingLevel, 2),
+                ("Шахтарство", host.miningLevel, guest.miningLevel, 3),
+                ("Бійництво", host.combatLevel, guest.combatLevel, 4),
+                ("Удача", host.luckLevel, guest.luckLevel, 5)
+            };
+
+            List<string> raised = new();
+            foreach (var (name, hostLevel, guestLevel, xpIndex) in skills)
+            {
+                if (hostLevel.Value > guestLevel.Value)
+                {
+                    guestLevel.Value = hostLevel.Value;
+                    guest.experiencePoints[xpIndex] = Math.Max(guest.experiencePoints[xpIndex], host.experiencePoints[xpIndex]);
+                    raised.Add(name);
+                }
+            }
+
+            if (raised.Count > 0)
+            {
+                Monitor.Log($"[Multiplayer] Піднято скіли для {guest.Name}: {string.Join(", ", raised)}.", LogLevel.Info);
+            }
+            else
+            {
+                Monitor.Log($"[Multiplayer] Для {guest.Name} скіли вже не нижчі за хостові.", LogLevel.Info);
+            }
+        }
+
         private void StartHttpServer()
         {
             try
@@ -257,6 +329,8 @@ namespace Stardew_HTTP_Bridge
         private void OnUpdateTicked(object? sender, UpdateTickedEventArgs e)
         {
             if (!Context.IsWorldReady) return;
+
+            ProcessPendingJoins();
 
             if (_freezeTicks > 0)
             {
