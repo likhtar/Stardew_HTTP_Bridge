@@ -1184,6 +1184,38 @@ namespace Stardew_HTTP_Bridge
             {
                 DrawTravelingMerchantPanel(e.SpriteBatch);
             }
+
+            if (Game1.activeClickableMenu is GameMenu gameMenu && gameMenu.GetCurrentPage() is InventoryPage invPage)
+            {
+                DrawInventoryBundleHighlights(e.SpriteBatch, invPage.inventory);
+            }
+        }
+
+        private void DrawInventoryBundleHighlights(SpriteBatch b, InventoryMenu invMenu)
+        {
+            if (invMenu == null || invMenu.actualInventory == null || _bundlesDisabled || _neededBundleItems.Count == 0) return;
+
+            var positions = invMenu.GetSlotDrawPositions();
+            if (positions.Count == 0) return;
+
+            float pulse = 0.5f + 0.5f * (float)Math.Sin(Game1.ticks * 0.12);
+            Color color = new Color(120, 240, 140) * (0.35f + 0.5f * pulse);
+            var pixel = GetPixelTexture(b);
+
+            for (int i = 0; i < invMenu.capacity && i < positions.Count && i < invMenu.actualInventory.Count; i++)
+            {
+                Item? item = invMenu.actualInventory[i];
+                if (item == null || GetBundleNeededCount(item, item.Quality) <= 0) continue;
+
+                Vector2 pos = positions[i];
+                int x = (int)pos.X;
+                int y = (int)pos.Y;
+                const int thickness = 3;
+                b.Draw(pixel, new Rectangle(x, y, 64, thickness), color);
+                b.Draw(pixel, new Rectangle(x, y + 64 - thickness, 64, thickness), color);
+                b.Draw(pixel, new Rectangle(x, y, thickness, 64), color);
+                b.Draw(pixel, new Rectangle(x + 64 - thickness, y, thickness, 64), color);
+            }
         }
 
         private float GetInfoPanelHeight()
