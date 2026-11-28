@@ -150,3 +150,13 @@ Unlock conditions for islands (checked by `GameStateQuery.CheckConditions` for r
 | `SummerSeedId` | `"(O)484"` | Qualified item ID for Summer starter seeds |
 | `FallSeedId` | `"(O)491"` | Qualified item ID for Fall starter seeds |
 | `WinterSeedId` | `"(O)PowdermelonSeeds"` | Qualified item ID for Winter starter seeds |
+
+## Бандли й Гюнтер у прогнозі
+
+У панелях прогнозу жеод і таємничих скриньок біля кожного прогнозованого предмета можуть відображатися значки:
+- `Б×N` — предмет потрібен для ще не виконаних слотів бандлів Community Center, де `N` — сумарна необхідна кількість за всіма відповідними незавершеними слотами.
+- `Г` — предмет придатний для здачі в музей Гюнтера (`LibraryMuseum`) і ще не був зданий.
+
+Обмеження:
+- Інгредієнти з від'ємним ID (категорії), консервовані предмети, бандли Єнотів і бандли з частково обов'язковими слотами не враховуються (усі слоти в рядку бандла вважаються обов'язковими).
+- Якщо обрано шлях Joja (`JojaMember`) або Community Center уже завершено, значки бандлів не показуються.

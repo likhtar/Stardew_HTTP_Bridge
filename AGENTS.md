@@ -17,6 +17,7 @@ Public notes for `Stardew_HTTP_Bridge`: a local HTTP bridge for Stardew Valley t
 - **Reverse controls**: do NOT flip `xVelocity/yVelocity` (janky, only works mid-motion). Instead swap `Game1.options.moveUpButton[0]` ↔ `moveDownButton[0]`, `moveLeftButton[0]` ↔ `moveRightButton[0]`; save originals, restore after `duration * 60` ticks in `OnUpdateTicked`. Guard with `_reverseActive`.
 - **NPC dialogue**: pick from `Utility.getAllCharacters()` filtered by `c.IsVillager` (any location, not just current). Show via `npc.CurrentDialogue.Push(new Dialogue(npc, "en", text)); Game1.drawDialogue(npc);` — not `new DialogueBox(...)` directly.
 - **Multiplayer sync**: `PeerConnected` enqueues player IDs into `_pendingJoins`, processed on the game thread in `OnUpdateTicked` (`ProcessPendingJoins`) once the guest is online and `homeLocation` is populated. Skills and tools (`Axe`, `Hoe`, `Pickaxe`, `WateringCan`) follow a raise-only rule. Cabin starter giftboxes are identified via `Chest.giftboxIsStarterGift`. Host mutates guest `Items` and `NetInt` fields directly; network delivery is only verified by testing with a second player.
+- **Forecast badges (Bundles & Museum)**: кеш потрібних для бандлів предметів оновлюється не частіше ніж раз на 30 тиків (і при зміні меню); значки (`Б×N`, `Г`) малюються прямокутниками через `GetPixelTexture` і текстом без ігрових текстур.
 
 ## Build
 

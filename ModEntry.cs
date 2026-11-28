@@ -67,6 +67,13 @@ namespace Stardew_HTTP_Bridge
         private List<Item> _boxItems = new();
         private bool _boxListInitialized = false;
 
+        private Dictionary<string, (string QualifiedId, int Stack, int Quality)[]> _geodeLootMetaCache = new();
+        private Dictionary<string, (string QualifiedId, int Stack, int Quality)[]> _boxLootMetaCache = new();
+        private int _bundleCacheTick = -100;
+        private readonly Dictionary<string, List<(int Count, int MinQuality)>> _neededBundleItems = new();
+        private bool _bundlesDisabled = false;
+        private bool _museumWarned = false;
+
         private static readonly string[] GeodeIds =
         {
             "(O)535", "(O)536", "(O)537", "(O)749", "(O)116", "(O)791"
@@ -163,8 +170,14 @@ namespace Stardew_HTTP_Bridge
             helper.Events.GameLoop.DayStarted += OnDayStarted;
             helper.Events.Display.RenderedHud += OnRenderedHud;
             helper.Events.Display.RenderedActiveMenu += OnRenderedActiveMenu;
+            helper.Events.Display.MenuChanged += OnMenuChanged;
             helper.Events.Multiplayer.PeerConnected += OnPeerConnected;
             StartHttpServer();
+        }
+
+        private void OnMenuChanged(object? sender, MenuChangedEventArgs e)
+        {
+            _bundleCacheTick = -100;
         }
 
         private void OnPeerConnected(object? sender, PeerConnectedEventArgs e)
@@ -897,6 +910,7 @@ namespace Stardew_HTTP_Bridge
         {
             EnsureGeodeList();
             RefreshGeodeCache();
+            RefreshBundleNeededCache();
 
             var activeMenu = Game1.activeClickableMenu;
             if (activeMenu == null) return;
@@ -928,10 +942,15 @@ namespace Stardew_HTTP_Bridge
                 maxW = Math.Max(maxW, font.MeasureString(step1).X);
                 for (int i = 0; i < _geodeItems.Count; i++)
                 {
+                    string geodeId = _geodeItems[i].QualifiedItemId;
                     string label = GetGeodeLabel(_geodeItems[i]);
-                    foreach (var (lootText, _) in _geodeLootCache[_geodeItems[i].QualifiedItemId])
+                    var lootArr = _geodeLootCache[geodeId];
+                    var metaArr = _geodeLootMetaCache[geodeId];
+                    for (int step = 0; step < lootArr.Length; step++)
                     {
-                        float w = iconW + font.MeasureString($"{label}: {lootText}").X;
+                        var (lootText, _) = lootArr[step];
+                        var meta = metaArr[step];
+                        float w = iconW + font.MeasureString($"{label}: {lootText}").X + GetLootBadgesWidth(font, meta.QualifiedId, meta.Quality);
                         maxW = Math.Max(maxW, w);
                     }
                 }
@@ -990,7 +1009,10 @@ namespace Stardew_HTTP_Bridge
                     geode.drawInMenu(b, new Vector2(textX, y - 2), 0.5f);
 
                     Color lootColor = rare ? Color.Gold : Color.White;
-                    Utility.drawTextWithShadow(b, $"{label}: {lootText}", font, new Vector2(geodeTextX, y), lootColor);
+                    string lineText = $"{label}: {lootText}";
+                    Utility.drawTextWithShadow(b, lineText, font, new Vector2(geodeTextX, y), lootColor);
+                    var meta = _geodeLootMetaCache[geodeId][step];
+                    DrawLootBadges(b, font, geodeTextX + font.MeasureString(lineText).X + 6f, y, meta.QualifiedId, meta.Quality);
                     y += lineH;
                 }
                 y += 8;
@@ -1036,6 +1058,7 @@ namespace Stardew_HTTP_Bridge
 
             _geodeCacheCounter = counter;
             _geodeLootCache.Clear();
+            _geodeLootMetaCache.Clear();
 
             uint orig = counter;
             try
@@ -1043,6 +1066,7 @@ namespace Stardew_HTTP_Bridge
                 foreach (var geode in _geodeItems)
                 {
                     var entries = new (string LootText, bool Rare)[2];
+                    var metaEntries = new (string QualifiedId, int Stack, int Quality)[2];
                     for (int step = 1; step <= 2; step++)
                     {
                         Game1.stats.GeodesCracked = orig + (uint)step;
@@ -1052,13 +1076,16 @@ namespace Stardew_HTTP_Bridge
                             string text = loot.Stack > 1 ? $"{loot.DisplayName} x{loot.Stack}" : loot.DisplayName;
                             bool rare = RareLootIds.Contains(loot.QualifiedItemId);
                             entries[step - 1] = (text, rare);
+                            metaEntries[step - 1] = (loot.QualifiedItemId, loot.Stack, loot.Quality);
                         }
                         else
                         {
                             entries[step - 1] = ("?", false);
+                            metaEntries[step - 1] = ("", 0, 0);
                         }
                     }
                     _geodeLootCache[geode.QualifiedItemId] = entries;
+                    _geodeLootMetaCache[geode.QualifiedItemId] = metaEntries;
                 }
             }
             finally
@@ -1071,6 +1098,7 @@ namespace Stardew_HTTP_Bridge
         {
             EnsureBoxList();
             RefreshMysteryBoxCache();
+            RefreshBundleNeededCache();
 
             if (_boxItems.Count == 0 || _boxLootCache.Count == 0) return;
 
@@ -1091,10 +1119,15 @@ namespace Stardew_HTTP_Bridge
             maxW = Math.Max(maxW, font.MeasureString(step2).X);
             for (int i = 0; i < _boxItems.Count; i++)
             {
+                string boxId = _boxItems[i].QualifiedItemId;
                 string label = GetBoxLabel(_boxItems[i]);
-                foreach (var (lootText, _) in _boxLootCache[_boxItems[i].QualifiedItemId])
+                var lootArr = _boxLootCache[boxId];
+                var metaArr = _boxLootMetaCache[boxId];
+                for (int step = 0; step < lootArr.Length; step++)
                 {
-                    float w = iconW + font.MeasureString($"{label}: {lootText}").X;
+                    var (lootText, _) = lootArr[step];
+                    var meta = metaArr[step];
+                    float w = iconW + font.MeasureString($"{label}: {lootText}").X + GetLootBadgesWidth(font, meta.QualifiedId, meta.Quality);
                     maxW = Math.Max(maxW, w);
                 }
             }
@@ -1135,7 +1168,10 @@ namespace Stardew_HTTP_Bridge
                     box.drawInMenu(b, new Vector2(textX, y - 2), 0.5f);
 
                     Color lootColor = rare ? Color.Gold : Color.White;
-                    Utility.drawTextWithShadow(b, $"{label}: {lootText}", font, new Vector2(iconTextX, y), lootColor);
+                    string lineText = $"{label}: {lootText}";
+                    Utility.drawTextWithShadow(b, lineText, font, new Vector2(iconTextX, y), lootColor);
+                    var meta = _boxLootMetaCache[boxId][step];
+                    DrawLootBadges(b, font, iconTextX + font.MeasureString(lineText).X + 6f, y, meta.QualifiedId, meta.Quality);
                     y += lineH;
                 }
                 y += 8;
@@ -1177,6 +1213,7 @@ namespace Stardew_HTTP_Bridge
 
             _boxCacheCounter = counter;
             _boxLootCache.Clear();
+            _boxLootMetaCache.Clear();
 
             uint orig = counter;
             bool hadBook = Game1.player.mailReceived.Contains("GotMysteryBook");
@@ -1185,6 +1222,7 @@ namespace Stardew_HTTP_Bridge
                 foreach (var box in _boxItems)
                 {
                     var entries = new (string LootText, bool Rare)[2];
+                    var metaEntries = new (string QualifiedId, int Stack, int Quality)[2];
                     for (int step = 1; step <= 2; step++)
                     {
                         Game1.stats.Set("MysteryBoxesOpened", orig + (uint)step);
@@ -1196,22 +1234,158 @@ namespace Stardew_HTTP_Bridge
                             string text = loot.Stack > 1 ? $"{loot.DisplayName} x{loot.Stack}" : loot.DisplayName;
                             bool rare = RareLootIds.Contains(loot.QualifiedItemId);
                             entries[step - 1] = (text, rare);
+                            metaEntries[step - 1] = (loot.QualifiedItemId, loot.Stack, loot.Quality);
                         }
                         else
                         {
                             entries[step - 1] = ("?", false);
+                            metaEntries[step - 1] = ("", 0, 0);
                         }
 
                         if (!hadBook) Game1.player.mailReceived.Remove("GotMysteryBook");
                         Game1.stats.Set("MysteryBoxesOpened", orig);
                     }
                     _boxLootCache[box.QualifiedItemId] = entries;
+                    _boxLootMetaCache[box.QualifiedItemId] = metaEntries;
                 }
             }
             finally
             {
                 if (!hadBook) Game1.player.mailReceived.Remove("GotMysteryBook");
                 Game1.stats.Set("MysteryBoxesOpened", orig);
+            }
+        }
+
+        private void RefreshBundleNeededCache()
+        {
+            if (Game1.ticks - _bundleCacheTick < 30 && _bundleCacheTick >= 0) return;
+            _bundleCacheTick = Game1.ticks;
+
+            bool joja = Game1.MasterPlayer.mailReceived.Contains("JojaMember");
+            bool ccComplete = (Game1.getLocationFromName("CommunityCenter") is CommunityCenter cc && cc.areAllAreasComplete())
+                || Game1.MasterPlayer.hasCompletedCommunityCenter();
+            _bundlesDisabled = joja || ccComplete;
+            _neededBundleItems.Clear();
+            if (_bundlesDisabled) return;
+
+            foreach (var kvp in Game1.netWorldState.Value.BundleData)
+            {
+                string[] keyParts = kvp.Key.Split('/');
+                if (keyParts.Length < 2 || !int.TryParse(keyParts[1], out int bundleIndex)) continue;
+
+                if (!Game1.netWorldState.Value.Bundles.TryGetValue(bundleIndex, out bool[]? slots) || slots == null)
+                    continue;
+
+                string[] valParts = kvp.Value.Split('/');
+                if (valParts.Length < 3) continue;
+
+                string[] tokens = ArgUtility.SplitBySpace(valParts[2]);
+                if (tokens.Length % 3 != 0) continue;
+
+                int slotCount = tokens.Length / 3;
+                for (int s = 0; s < slotCount; s++)
+                {
+                    if (s < slots.Length && slots[s]) continue;
+
+                    string rawId = tokens[s * 3];
+                    if (rawId.StartsWith("-")) continue;
+                    if (!int.TryParse(tokens[s * 3 + 1], out int count) || count <= 0) continue;
+                    if (!int.TryParse(tokens[s * 3 + 2], out int minQuality)) continue;
+
+                    if (!_neededBundleItems.TryGetValue(rawId, out var list))
+                    {
+                        list = new List<(int Count, int MinQuality)>();
+                        _neededBundleItems[rawId] = list;
+                    }
+                    list.Add((count, minQuality));
+                }
+            }
+        }
+
+        private int GetBundleNeededCount(string qualifiedId, int quality)
+        {
+            if (_bundlesDisabled || string.IsNullOrEmpty(qualifiedId) || _neededBundleItems.Count == 0) return 0;
+
+            Item? probe = ItemRegistry.Create(qualifiedId);
+            if (probe == null) return 0;
+
+            int total = 0;
+            foreach (var kvp in _neededBundleItems)
+            {
+                if (!ItemRegistry.HasItemId(probe, kvp.Key)) continue;
+                foreach (var (count, minQuality) in kvp.Value)
+                {
+                    if (quality >= minQuality)
+                        total += count;
+                }
+            }
+            return total;
+        }
+
+        private bool IsNeededForMuseum(string qualifiedId)
+        {
+            if (string.IsNullOrEmpty(qualifiedId)) return false;
+
+            if (Game1.getLocationFromName("ArchaeologyHouse") is not LibraryMuseum museum)
+            {
+                if (!_museumWarned)
+                {
+                    _museumWarned = true;
+                    Monitor.Log("[Музей] Локацію 'ArchaeologyHouse' (LibraryMuseum) не знайдено, значок Гюнтера вимкнено.", LogLevel.Warn);
+                }
+                return false;
+            }
+
+            if (LibraryMuseum.HasDonatedArtifact(qualifiedId)) return false;
+
+            Item? probe = ItemRegistry.Create(qualifiedId);
+            return probe != null && museum.isItemSuitableForDonation(probe);
+        }
+
+        private float GetLootBadgesWidth(SpriteFont font, string qualifiedId, int quality)
+        {
+            if (string.IsNullOrEmpty(qualifiedId)) return 0f;
+
+            float width = 0f;
+            int bundleCount = GetBundleNeededCount(qualifiedId, quality);
+            if (bundleCount > 0)
+            {
+                width += 6f + font.MeasureString($"Б×{bundleCount}").X + 10f;
+            }
+            if (IsNeededForMuseum(qualifiedId))
+            {
+                width += 6f + font.MeasureString("Г").X + 10f;
+            }
+            return width;
+        }
+
+        private void DrawLootBadges(SpriteBatch b, SpriteFont font, float x, float y, string qualifiedId, int quality)
+        {
+            if (string.IsNullOrEmpty(qualifiedId)) return;
+
+            var pixel = GetPixelTexture(b);
+            float curX = x;
+
+            int bundleCount = GetBundleNeededCount(qualifiedId, quality);
+            if (bundleCount > 0)
+            {
+                string text = $"Б×{bundleCount}";
+                Vector2 size = font.MeasureString(text);
+                int boxW = (int)size.X + 10;
+                int boxH = (int)size.Y;
+                b.Draw(pixel, new Rectangle((int)curX, (int)y, boxW, boxH), new Color(46, 139, 87) * 0.9f);
+                Utility.drawTextWithShadow(b, text, font, new Vector2(curX + 5f, y), Color.White);
+                curX += boxW + 6f;
+            }
+
+            if (IsNeededForMuseum(qualifiedId))
+            {
+                string text = "Г";
+                Vector2 size = font.MeasureString(text);
+                int boxW = (int)size.X + 10;
+                int boxH = (int)size.Y;
+                b.Draw(pixel, new Rectangle((int)curX, (int)y, boxW, boxH), new Color(180, 120, 40) * 0.9f);
+                Utility.drawTextWithShadow(b, text, font, new Vector2(curX + 5f, y), Color.White);
             }
         }
 
