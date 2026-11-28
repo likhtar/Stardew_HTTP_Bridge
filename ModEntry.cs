@@ -12,8 +12,10 @@ using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 using StardewModdingAPI;
 using StardewModdingAPI.Events;
+using StardewModdingAPI.Utilities;
 using StardewValley;
 using StardewValley.Buffs;
+using StardewValley.Internal;
 using StardewValley.Locations;
 using StardewValley.Menus;
 using StardewValley.Monsters;
@@ -37,6 +39,12 @@ namespace Stardew_HTTP_Bridge
     {
         private HttpListener? _listener;
         private ModConfig _config = null!;
+        private int _activePort = 0;
+        private bool _showOverlay = true;
+        private readonly int[] _prevXp = new int[5];
+        private readonly List<XpPopup> _xpPopups = new();
+        private int _merchantCacheTotalDays = -1;
+        private readonly List<(Item Item, int Price)> _merchantStockCache = new();
         private readonly ConcurrentQueue<CommandPayload> _commandQueue = new();
         private readonly ConcurrentQueue<long> _pendingJoins = new();
         private readonly Dictionary<long, int> _joinAttempts = new();
@@ -75,6 +83,22 @@ namespace Stardew_HTTP_Bridge
         private readonly Dictionary<string, List<(int Count, int MinQuality)>> _neededBundleItems = new();
         private bool _bundlesDisabled = false;
         private bool _museumWarned = false;
+
+        private struct XpPopup
+        {
+            public int Amount;
+            public int Skill;
+            public Vector2 WorldPos;
+            public int TicksLeft;
+
+            public XpPopup(int amount, int skill, Vector2 worldPos)
+            {
+                Amount = amount;
+                Skill = skill;
+                WorldPos = worldPos;
+                TicksLeft = 120;
+            }
+        }
 
         private static readonly string[] GeodeIds =
         {
@@ -167,14 +191,77 @@ namespace Stardew_HTTP_Bridge
         public override void Entry(IModHelper helper)
         {
             _config = Helper.ReadConfig<ModConfig>();
+            helper.Events.GameLoop.GameLaunched += OnGameLaunched;
             helper.Events.GameLoop.UpdateTicked += OnUpdateTicked;
             helper.Events.GameLoop.SaveLoaded += OnSaveLoaded;
             helper.Events.GameLoop.DayStarted += OnDayStarted;
+            helper.Events.Display.RenderedWorld += OnRenderedWorld;
             helper.Events.Display.RenderedHud += OnRenderedHud;
             helper.Events.Display.RenderedActiveMenu += OnRenderedActiveMenu;
             helper.Events.Display.MenuChanged += OnMenuChanged;
+            helper.Events.Input.ButtonsChanged += OnButtonsChanged;
             helper.Events.Multiplayer.PeerConnected += OnPeerConnected;
             StartHttpServer();
+        }
+
+        private void OnGameLaunched(object? sender, GameLaunchedEventArgs e)
+        {
+            var configMenu = Helper.ModRegistry.GetApi<IGenericModConfigMenuApi>("spacechase0.GenericModConfigMenu");
+            if (configMenu == null) return;
+
+            configMenu.Register(
+                mod: ModManifest,
+                reset: () => _config = new ModConfig(),
+                save: () =>
+                {
+                    Helper.WriteConfig(_config);
+                    if (_activePort != _config.Port)
+                    {
+                        RestartHttpServer();
+                    }
+                }
+            );
+
+            configMenu.AddTextOption(
+                mod: ModManifest,
+                getValue: () => _config.Port.ToString(),
+                setValue: value =>
+                {
+                    if (int.TryParse(value.Trim(), out int port) && port is >= 1 and <= 65535)
+                    {
+                        _config.Port = port;
+                    }
+                },
+                name: () => "HTTP Порт",
+                tooltip: () => "Порт для HTTP-сервера (за замовчуванням 8080)."
+            );
+
+            configMenu.AddKeybindList(
+                mod: ModManifest,
+                getValue: () => _config.ToggleOverlayKey,
+                setValue: value => _config.ToggleOverlayKey = value,
+                name: () => "Клавіша оверлею",
+                tooltip: () => "Клавіша для перемикання видимості оверлею передбачень (жеоди, скриньки та удача). За замовчуванням O."
+            );
+
+            configMenu.AddBoolOption(
+                mod: ModManifest,
+                getValue: () => _config.ShowXpPopups,
+                setValue: value => _config.ShowXpPopups = value,
+                name: () => "Показувати XP",
+                tooltip: () => "Відображати отриманий досвід над персонажем."
+            );
+        }
+
+        private void OnButtonsChanged(object? sender, ButtonsChangedEventArgs e)
+        {
+            if (!Context.IsWorldReady) return;
+            if (Game1.keyboardDispatcher?.Subscriber != null) return;
+
+            if (_config.ToggleOverlayKey.JustPressed())
+            {
+                _showOverlay = !_showOverlay;
+            }
         }
 
         private void OnMenuChanged(object? sender, MenuChangedEventArgs e)
@@ -380,6 +467,7 @@ namespace Stardew_HTTP_Bridge
                 _listener.Prefixes.Add($"http://127.0.0.1:{_config.Port}/stardew/");
                 _listener.Prefixes.Add($"http://localhost:{_config.Port}/stardew/");
                 _listener.Start();
+                _activePort = _config.Port;
                 Monitor.Log($"HTTP Server started on 127.0.0.1:{_config.Port} and localhost:{_config.Port}", LogLevel.Info);
                 _listener.BeginGetContext(OnHttpRequest, null);
             }
@@ -387,6 +475,32 @@ namespace Stardew_HTTP_Bridge
             {
                 Monitor.Log($"Failed to start HTTP Server on port {_config.Port}: {ex.Message}", LogLevel.Error);
             }
+        }
+
+        private void StopHttpServer()
+        {
+            try
+            {
+                if (_listener != null)
+                {
+                    if (_listener.IsListening)
+                    {
+                        _listener.Stop();
+                    }
+                    _listener.Close();
+                    _listener = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Monitor.Log($"Error stopping HTTP Server: {ex.Message}", LogLevel.Warn);
+            }
+        }
+
+        private void RestartHttpServer()
+        {
+            StopHttpServer();
+            StartHttpServer();
         }
 
         private void OnHttpRequest(IAsyncResult result)
@@ -433,11 +547,21 @@ namespace Stardew_HTTP_Bridge
         private void OnSaveLoaded(object? sender, SaveLoadedEventArgs e)
         {
             CacheProgression();
+            CacheXpBaseline();
         }
 
         private void OnDayStarted(object? sender, DayStartedEventArgs e)
         {
             CacheProgression();
+            CacheXpBaseline();
+        }
+
+        private void CacheXpBaseline()
+        {
+            for (int i = 0; i < _prevXp.Length; i++)
+            {
+                _prevXp[i] = Game1.player.experiencePoints[i];
+            }
         }
 
         private void CacheProgression()
@@ -460,6 +584,27 @@ namespace Stardew_HTTP_Bridge
             if (!Context.IsWorldReady) return;
 
             ProcessPendingJoins();
+
+            for (int i = _xpPopups.Count - 1; i >= 0; i--)
+            {
+                XpPopup popup = _xpPopups[i];
+                popup.TicksLeft--;
+                _xpPopups[i] = popup;
+                if (popup.TicksLeft <= 0) _xpPopups.RemoveAt(i);
+            }
+
+            var xp = Game1.player.experiencePoints;
+            for (int skill = 0; skill < _prevXp.Length; skill++)
+            {
+                int gained = xp[skill] - _prevXp[skill];
+                if (_config.ShowXpPopups && gained > 0)
+                {
+                    Point foot = Game1.player.StandingPixel;
+                    Vector2 spawnPos = new(foot.X + _random.Next(-14, 15), foot.Y + 8);
+                    _xpPopups.Add(new XpPopup(gained, skill, spawnPos));
+                }
+                _prevXp[skill] = xp[skill];
+            }
 
             if (_freezeTicks > 0)
             {
@@ -853,6 +998,18 @@ namespace Stardew_HTTP_Bridge
 
         private void OnRenderedHud(object? sender, RenderedHudEventArgs e)
         {
+            if (!Context.IsWorldReady) return;
+
+            if (_showOverlay && Game1.activeClickableMenu == null && !Game1.paused)
+            {
+                DrawHudLuckWeather(e.SpriteBatch);
+            }
+
+            if (_config.ShowXpPopups && _xpPopups.Count > 0)
+            {
+                DrawXpPopups(e.SpriteBatch);
+            }
+
             if (_freezeTicks > 0)
             {
                 int secs = (_freezeTicks + 59) / 60;
@@ -892,23 +1049,151 @@ namespace Stardew_HTTP_Bridge
                 }
             }
         }
-        private void OnRenderedActiveMenu(object? sender, RenderedActiveMenuEventArgs e)
+        private void OnRenderedWorld(object? sender, RenderedWorldEventArgs e)
         {
-            if (!Context.IsWorldReady) return;
+            if (!Context.IsWorldReady || !_config.ShowXpPopups || _xpPopups.Count == 0) return;
+            DrawXpPopups(e.SpriteBatch);
+        }
 
-            if (Game1.activeClickableMenu is GameMenu menu && menu.currentTab == GameMenu.inventoryTab)
+        private void DrawHudLuckWeather(SpriteBatch b)
+        {
+            var dtb = Game1.dayTimeMoneyBox;
+            if (dtb == null || !Game1.displayHUD || Game1.eventUp) return;
+
+            var font = Game1.smallFont;
+            float lineH = font.MeasureString("Ag").Y + 4;
+
+            double luck = Game1.player.DailyLuck;
+            int buffLuck = Game1.player.buffs.LuckLevel;
+            string weatherText = $"Завтра: {GetWeatherLabel(Game1.weatherForTomorrow)}";
+            string luckText = $"Удача: {luck.ToString("+0.###;-0.###;0")} ({GetLuckLabel(luck)})";
+            string buffText = $"Баф удачі: {buffLuck.ToString("+0;-0;0")}";
+            Color luckColor = luck >= 0.02 ? Color.LightGreen : (luck <= -0.02 ? Color.Salmon : Color.White);
+            Color buffColor = buffLuck > 0 ? Color.LightGreen : Color.White;
+
+            var birthday = Utility.getAllCharacters()
+                .FirstOrDefault(c => c is not null && c.IsVillager
+                    && c.Birthday_Season == Game1.currentSeason
+                    && c.Birthday_Day == Game1.dayOfMonth);
+            string? birthdayText = birthday != null ? $"ДН {birthday.displayName}" : null;
+
+            float maxW = font.MeasureString(weatherText).X;
+            maxW = Math.Max(maxW, font.MeasureString(luckText).X);
+            maxW = Math.Max(maxW, font.MeasureString(buffText).X);
+            if (birthdayText != null)
+                maxW = Math.Max(maxW, font.MeasureString(birthdayText).X);
+
+            int lineCount = 3 + (birthdayText != null ? 1 : 0);
+            float panelW = maxW + 20;
+            float panelH = lineCount * lineH + 16;
+
+            float px = dtb.xPositionOnScreen + DayTimeMoneyBox.width - panelW;
+            float py = dtb.yPositionOnScreen + DayTimeMoneyBox.height + 8;
+            if (px < 4) px = 4;
+            if (py < 4) py = 4;
+            if (px + panelW > Game1.uiViewport.Width - 4) px = Math.Max(4, Game1.uiViewport.Width - panelW - 4);
+
+            float textX = px + 10;
+
+            var pixel = GetPixelTexture(b);
+            b.Draw(pixel, new Rectangle((int)px, (int)py, (int)panelW, (int)panelH), Color.Black * 0.5f);
+
+            float y = py + 8;
+            Utility.drawTextWithShadow(b, weatherText, font, new Vector2(textX, y), Color.White);
+            y += lineH;
+            Utility.drawTextWithShadow(b, luckText, font, new Vector2(textX, y), luckColor);
+            y += lineH;
+            Utility.drawTextWithShadow(b, buffText, font, new Vector2(textX, y), buffColor);
+            if (birthdayText != null)
             {
-                DrawInfoPanel(e.SpriteBatch);
-                DrawMysteryBoxPanel(e.SpriteBatch);
-            }
-            else if (Game1.activeClickableMenu is GeodeMenu)
-            {
-                DrawInfoPanel(e.SpriteBatch);
-                DrawMysteryBoxPanel(e.SpriteBatch);
+                y += lineH;
+                Utility.drawTextWithShadow(b, birthdayText, font, new Vector2(textX, y), Color.Gold);
             }
         }
 
-        private void DrawInfoPanel(SpriteBatch b)
+        private void DrawXpPopups(SpriteBatch b)
+        {
+            var font = Game1.smallFont;
+            foreach (var popup in _xpPopups)
+            {
+                float progress = 1f - (popup.TicksLeft / 120f);
+                float alpha = popup.TicksLeft < 30 ? popup.TicksLeft / 30f : 1f;
+
+                Vector2 worldRise = new(popup.WorldPos.X, popup.WorldPos.Y - progress * 56f);
+                Vector2 screenPos = Game1.GlobalToLocal(Game1.viewport, worldRise);
+
+                string text = $"+{popup.Amount}";
+                Vector2 textSize = font.MeasureString(text);
+                screenPos.X -= textSize.X / 2f;
+
+                Color skillColor = popup.Skill switch
+                {
+                    0 => new Color(90, 230, 90),
+                    1 => new Color(40, 100, 220),
+                    2 => new Color(250, 225, 60),
+                    3 => new Color(180, 180, 180),
+                    4 => new Color(210, 35, 35),
+                    _ => Color.White
+                };
+                Color outlineColor = popup.Skill switch
+                {
+                    0 => Color.Black,
+                    1 => Color.White,
+                    2 => Color.Black,
+                    3 => Color.Black,
+                    4 => Color.White,
+                    _ => Color.Black
+                };
+
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
+                        if (dx != 0 || dy != 0)
+                            b.DrawString(font, text, screenPos + new Vector2(dx * 1.5f, dy * 1.5f), outlineColor * alpha);
+                b.DrawString(font, text, screenPos, skillColor * alpha);
+            }
+        }
+
+        private void OnRenderedActiveMenu(object? sender, RenderedActiveMenuEventArgs e)
+        {
+            if (!Context.IsWorldReady || !_showOverlay) return;
+
+            bool showPanels = (Game1.activeClickableMenu is GameMenu menu && menu.currentTab == GameMenu.inventoryTab)
+                || Game1.activeClickableMenu is GeodeMenu;
+            if (!showPanels) return;
+
+            EnsureGeodeList();
+            RefreshGeodeCache();
+            EnsureBoxList();
+            RefreshMysteryBoxCache();
+            RefreshBundleNeededCache();
+
+            float infoH = GetInfoPanelHeight();
+            float boxH = (3 + 2 * _boxItems.Count) * (Game1.smallFont.MeasureString("Ag").Y + 6) + 18 + 24;
+            float gap = 12f;
+            float totalH = infoH + gap + boxH;
+            float infoY = Math.Max(8f, (Game1.uiViewport.Height - totalH) / 2f);
+            float boxY = infoY + infoH + gap;
+
+            DrawInfoPanel(e.SpriteBatch, infoY);
+            if (_boxItems.Count > 0 && _boxLootCache.Count > 0)
+            {
+                DrawMysteryBoxPanel(e.SpriteBatch, boxY);
+            }
+
+            if (Game1.activeClickableMenu is GameMenu)
+            {
+                DrawTravelingMerchantPanel(e.SpriteBatch);
+            }
+        }
+
+        private float GetInfoPanelHeight()
+        {
+            float lineH = Game1.smallFont.MeasureString("Ag").Y + 6;
+            bool hasGeodes = _geodeItems.Count > 0 && _geodeLootCache.Count > 0;
+            return (hasGeodes ? (3 + 1 + 2 * (1 + _geodeItems.Count)) * lineH + 26 : 3 * lineH) + 24;
+        }
+
+        private void DrawInfoPanel(SpriteBatch b, float topY)
         {
             EnsureGeodeList();
             RefreshGeodeCache();
@@ -973,7 +1258,7 @@ namespace Stardew_HTTP_Bridge
             {
                 blockH = 3 * lineH;
             }
-            float startY = Math.Max(8, (Game1.uiViewport.Height - blockH) / 2f);
+            float startY = Math.Max(8f, topY);
 
             var pixel = GetPixelTexture(b);
             b.Draw(pixel, new Rectangle((int)x - 4, (int)startY - 10, (int)panelW, (int)blockH + 24), Color.Black * 0.55f);
@@ -1097,7 +1382,7 @@ namespace Stardew_HTTP_Bridge
             RebuildBadgeCaches();
         }
 
-        private void DrawMysteryBoxPanel(SpriteBatch b)
+        private void DrawMysteryBoxPanel(SpriteBatch b, float topY)
         {
             EnsureBoxList();
             RefreshMysteryBoxCache();
@@ -1137,14 +1422,16 @@ namespace Stardew_HTTP_Bridge
 
             float panelW = maxW + 24;
             float blockH = (3 + 2 * _boxItems.Count) * lineH + 18;
-            float startY = Math.Max(8, (Game1.uiViewport.Height - blockH) / 2f);
-
             float viewportW = Game1.uiViewport.Width;
-            float x = activeMenu.xPositionOnScreen + activeMenu.width + 8;
-            if (x + panelW > viewportW - 4)
-            {
-                x = Math.Max(4, viewportW - panelW - 4);
-            }
+            float viewportH = Game1.uiViewport.Height;
+            float x = activeMenu.xPositionOnScreen - panelW - 8;
+            if (x < 4) x = 4;
+            if (x + panelW > viewportW - 4) x = Math.Max(4, viewportW - panelW - 4);
+
+            float startY = Math.Max(8f, topY);
+            if (startY + blockH + 24 > viewportH - 4)
+                startY = Math.Max(8f, viewportH - blockH - 28);
+
             float textX = x + 12;
             float iconTextX = textX + iconW;
 
@@ -1178,6 +1465,95 @@ namespace Stardew_HTTP_Bridge
                     y += lineH;
                 }
                 y += 8;
+            }
+        }
+
+        private void DrawTravelingMerchantPanel(SpriteBatch b)
+        {
+            if (Game1.getLocationFromName("Forest") is not Forest forest || !forest.ShouldTravelingMerchantVisitToday())
+                return;
+
+            if (Game1.activeClickableMenu is not GameMenu menu) return;
+
+            int today = Game1.Date.TotalDays;
+            if (_merchantCacheTotalDays != today)
+            {
+                _merchantCacheTotalDays = today;
+                _merchantStockCache.Clear();
+                try
+                {
+                    var stock = ShopBuilder.GetShopStock(Game1.shop_travelingCart);
+                    if (stock != null)
+                    {
+                        foreach (var kvp in stock)
+                        {
+                            if (kvp.Key is Item item)
+                                _merchantStockCache.Add((item, kvp.Value.Price));
+                        }
+                    }
+                }
+                catch
+                {
+                    return;
+                }
+            }
+
+            if (_merchantStockCache.Count == 0) return;
+
+            var font = Game1.smallFont;
+            float lineH = font.MeasureString("Ag").Y + 6;
+            float iconSize = 36f;
+
+            float maxW = font.MeasureString("Мандрівний торговець").X;
+            foreach (var (item, price) in _merchantStockCache)
+            {
+                string label = $"{item.DisplayName}  {price}G";
+                maxW = Math.Max(maxW, iconSize + font.MeasureString(label).X);
+            }
+            maxW = Math.Min(maxW, 300f);
+
+            float panelW = maxW + 24;
+            float totalH = lineH + 2 + _merchantStockCache.Count * (lineH + 2) + 16;
+
+            float rightEdge = menu.xPositionOnScreen + menu.width + 84;
+            if (menu.GetCurrentPage() is InventoryPage invPage && invPage.trashCan != null)
+                rightEdge = Math.Max(rightEdge, invPage.trashCan.bounds.Right + 16);
+
+            float panelX = rightEdge;
+            int vpW = Game1.uiViewport.Width;
+            if (panelX + panelW > vpW - 4)
+                panelX = Math.Max(4, vpW - panelW - 4);
+
+            float panelY = menu.yPositionOnScreen + (menu.height - totalH) / 2f;
+            if (panelY < 4) panelY = 4;
+            if (panelY + totalH > Game1.uiViewport.Height - 4)
+                panelY = Math.Max(4, Game1.uiViewport.Height - totalH - 4);
+
+            var pixel = GetPixelTexture(b);
+            b.Draw(pixel, new Rectangle((int)panelX - 4, (int)panelY - 4, (int)panelW + 8, (int)totalH + 8), Color.Black * 0.55f);
+
+            float textX = panelX + 12;
+            float y = panelY + 8;
+
+            Utility.drawTextWithShadow(b, "Мандрівний торговець", font, new Vector2(textX, y), Color.Gold);
+            y += lineH + 2;
+
+            foreach (var (item, price) in _merchantStockCache)
+            {
+                string name = item.DisplayName;
+                string priceSuffix = $"  {price}G";
+                float maxNameW = maxW - iconSize - font.MeasureString(priceSuffix).X;
+                if (font.MeasureString(name).X > maxNameW)
+                {
+                    while (name.Length > 1 && font.MeasureString(name + "…").X > maxNameW)
+                        name = name[..^1];
+                    name += "…";
+                }
+                string label = $"{name}{priceSuffix}";
+
+                item.drawInMenu(b, new Vector2(textX - 2, y - 2), 0.45f);
+                Utility.drawTextWithShadow(b, label, font, new Vector2(textX + iconSize, y + 4), Color.White);
+                y += lineH + 2;
             }
         }
 

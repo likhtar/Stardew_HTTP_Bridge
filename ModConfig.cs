@@ -1,10 +1,14 @@
 #nullable enable
+using StardewModdingAPI;
+using StardewModdingAPI.Utilities;
 
 namespace Stardew_HTTP_Bridge
 {
     public class ModConfig
     {
         public int Port { get; set; } = 8080;
+        public KeybindList ToggleOverlayKey { get; set; } = new(SButton.O);
+        public bool ShowXpPopups { get; set; } = true;
         public bool SyncToolsOnJoin { get; set; } = true;
         public bool SyncSkillsOnJoin { get; set; } = true;
         public bool SyncProfessions { get; set; } = false;
