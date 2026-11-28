@@ -1196,8 +1196,11 @@ namespace Stardew_HTTP_Bridge
         {
             if (!Context.IsWorldReady) return;
 
-            if (_config.ShowSkillProgress && Game1.activeClickableMenu is SkillsPage skillsPage)
+            if (_config.ShowSkillProgress && Game1.activeClickableMenu is GameMenu skillsHost
+                && skillsHost.GetCurrentPage() is SkillsPage skillsPage)
+            {
                 DrawSkillProgress(e.SpriteBatch, skillsPage);
+            }
 
             if (!_showOverlay) return;
 
