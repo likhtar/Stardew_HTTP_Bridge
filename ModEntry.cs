@@ -46,9 +46,8 @@ namespace Stardew_HTTP_Bridge
         private int _merchantCacheTotalDays = -1;
         private readonly List<(Item Item, int Price)> _merchantStockCache = new();
         private int _hudBadgeDay = -1;
-        private string _queenOfSauceBadgeText = "";
-        private bool _queenOfSauceBadgeActive;
-        private int _merchantBadgeStock = -1;
+        private bool _queenOfSauceBadgeVisible;
+        private bool _merchantBadgeVisible;
         private readonly ConcurrentQueue<CommandPayload> _commandQueue = new();
         private readonly ConcurrentQueue<long> _pendingJoins = new();
         private readonly Dictionary<long, int> _joinAttempts = new();
@@ -103,6 +102,8 @@ namespace Stardew_HTTP_Bridge
                 TicksLeft = 120;
             }
         }
+
+        private static readonly int[] SkillRowXpIndices = { 0, 3, 2, 1, 4 };
 
         private static readonly string[] GeodeIds =
         {
@@ -254,6 +255,14 @@ namespace Stardew_HTTP_Bridge
                 setValue: value => _config.ShowXpPopups = value,
                 name: () => "Показувати XP",
                 tooltip: () => "Відображати отриманий досвід над персонажем."
+            );
+
+            configMenu.AddBoolOption(
+                mod: ModManifest,
+                getValue: () => _config.ShowSkillProgress,
+                setValue: value => _config.ShowSkillProgress = value,
+                name: () => "Прогрес навичок",
+                tooltip: () => "Писати набраний/потрібний досвід під назвами навичок у меню навичок."
             );
         }
 
@@ -1082,16 +1091,19 @@ namespace Stardew_HTTP_Bridge
                     && c.Birthday_Season == Game1.currentSeason
                     && c.Birthday_Day == Game1.dayOfMonth);
             string? birthdayText = birthday != null ? $"ДН {birthday.displayName}" : null;
-            string merchantText = _merchantBadgeStock > 0 ? $"МТ: {_merchantBadgeStock} шт." : "МТ: —";
+            bool hasBadges = _queenOfSauceBadgeVisible || _merchantBadgeVisible;
 
             float maxW = font.MeasureString(weatherText).X;
             maxW = Math.Max(maxW, font.MeasureString(luckText).X);
             maxW = Math.Max(maxW, font.MeasureString(buffText).X);
             if (birthdayText != null)
                 maxW = Math.Max(maxW, font.MeasureString(birthdayText).X);
-            maxW = Math.Max(maxW, font.MeasureString(_queenOfSauceBadgeText).X + 12f + font.MeasureString(merchantText).X);
+            if (_queenOfSauceBadgeVisible)
+                maxW = Math.Max(maxW, font.MeasureString("КС").X + 8f);
+            if (_merchantBadgeVisible)
+                maxW = Math.Max(maxW, font.MeasureString("МТ").X + 8f + (_queenOfSauceBadgeVisible ? font.MeasureString("КС").X + 12f : 0f));
 
-            int lineCount = 4 + (birthdayText != null ? 1 : 0);
+            int lineCount = 3 + (birthdayText != null ? 1 : 0) + (hasBadges ? 1 : 0);
             float panelW = maxW + 20;
             float panelH = lineCount * lineH + 16;
 
@@ -1118,18 +1130,24 @@ namespace Stardew_HTTP_Bridge
                 Utility.drawTextWithShadow(b, birthdayText, font, new Vector2(textX, y), Color.Gold);
             }
 
-            y += lineH;
-            float queenW = font.MeasureString(_queenOfSauceBadgeText).X;
-            b.Draw(pixel, new Rectangle((int)textX - 3, (int)y - 2, (int)queenW + 8, (int)lineH),
-                _queenOfSauceBadgeActive ? new Color(46, 139, 87) * 0.75f : Color.Black * 0.35f);
-            Utility.drawTextWithShadow(b, _queenOfSauceBadgeText, font, new Vector2(textX, y),
-                _queenOfSauceBadgeActive ? Color.LightGreen : Color.Gray);
-
-            float merchantX = textX + queenW + 12f;
-            b.Draw(pixel, new Rectangle((int)merchantX - 3, (int)y - 2, (int)font.MeasureString(merchantText).X + 8, (int)lineH),
-                _merchantBadgeStock > 0 ? new Color(180, 120, 40) * 0.75f : Color.Black * 0.35f);
-            Utility.drawTextWithShadow(b, merchantText, font, new Vector2(merchantX, y),
-                _merchantBadgeStock > 0 ? Color.Gold : Color.Gray);
+            if (hasBadges)
+            {
+                y += lineH;
+                float badgeX = textX;
+                if (_queenOfSauceBadgeVisible)
+                {
+                    float width = font.MeasureString("КС").X;
+                    b.Draw(pixel, new Rectangle((int)badgeX - 3, (int)y - 2, (int)width + 8, (int)lineH), new Color(46, 139, 87) * 0.75f);
+                    Utility.drawTextWithShadow(b, "КС", font, new Vector2(badgeX, y), Color.LightGreen);
+                    badgeX += width + 12f;
+                }
+                if (_merchantBadgeVisible)
+                {
+                    float width = font.MeasureString("МТ").X;
+                    b.Draw(pixel, new Rectangle((int)badgeX - 3, (int)y - 2, (int)width + 8, (int)lineH), new Color(180, 120, 40) * 0.75f);
+                    Utility.drawTextWithShadow(b, "МТ", font, new Vector2(badgeX, y), Color.Gold);
+                }
+            }
         }
 
         private void DrawXpPopups(SpriteBatch b)
@@ -1176,7 +1194,12 @@ namespace Stardew_HTTP_Bridge
 
         private void OnRenderedActiveMenu(object? sender, RenderedActiveMenuEventArgs e)
         {
-            if (!Context.IsWorldReady || !_showOverlay) return;
+            if (!Context.IsWorldReady) return;
+
+            if (_config.ShowSkillProgress && Game1.activeClickableMenu is SkillsPage skillsPage)
+                DrawSkillProgress(e.SpriteBatch, skillsPage);
+
+            if (!_showOverlay) return;
 
             bool showPanels = (Game1.activeClickableMenu is GameMenu menu && menu.currentTab == GameMenu.inventoryTab)
                 || Game1.activeClickableMenu is GeodeMenu;
@@ -1236,6 +1259,30 @@ namespace Stardew_HTTP_Bridge
                 b.Draw(pixel, new Rectangle(x, y + 64 - thickness, 64, thickness), color);
                 b.Draw(pixel, new Rectangle(x, y, thickness, 64), color);
                 b.Draw(pixel, new Rectangle(x + 64 - thickness, y, thickness, 64), color);
+            }
+        }
+
+        private void DrawSkillProgress(SpriteBatch b, SkillsPage menu)
+        {
+            var font = Game1.smallFont;
+            bool localizedLayout = LocalizedContentManager.CurrentLanguageCode is LocalizedContentManager.LanguageCode.ru
+                or LocalizedContentManager.LanguageCode.it;
+            int panelX = localizedLayout
+                ? menu.xPositionOnScreen + menu.width - 448 - 48
+                : menu.xPositionOnScreen + IClickableMenu.borderWidth + IClickableMenu.spaceToClearTopBorder + 256 - 8;
+            int panelY = menu.yPositionOnScreen + IClickableMenu.spaceToClearTopBorder + IClickableMenu.borderWidth - 8;
+            float lineH = font.MeasureString("Ag").Y + 2;
+
+            for (int row = 0; row < SkillRowXpIndices.Length; row++)
+            {
+                int skillIndex = SkillRowXpIndices[row];
+                int level = Game1.player.GetUnmodifiedSkillLevel(skillIndex);
+                int gained = Game1.player.experiencePoints[skillIndex];
+                int needed = Farmer.getBaseExperienceForLevel(Math.Min(level + 1, 10));
+                string name = Game1.content.LoadString($"Strings\\StringsFromCSFiles:SkillsPage.cs.{11604 + row}");
+                float x = panelX - font.MeasureString(name).X + 4f - 64f;
+                float y = panelY + 4 + row * 68 + lineH + 1;
+                Utility.drawTextWithShadow(b, $"{gained}/{needed}", font, new Vector2(x, y), new Color(210, 225, 240));
             }
         }
 
@@ -1550,71 +1597,14 @@ namespace Stardew_HTTP_Bridge
             _hudBadgeDay = Game1.Date.TotalDays;
 
             int dayOfWeek = Game1.dayOfMonth % 7;
-            int week = 0;
-            if (dayOfWeek == 0)
-            {
-                week = (int)(Game1.stats.DaysPlayed % 224 / 7);
-                if (Game1.stats.DaysPlayed % 224 == 0) week = 32;
-            }
-            else if (dayOfWeek == 3)
-            {
-                week = GetQueenOfSauceRerunWeek();
-            }
-
-            _queenOfSauceBadgeActive = week > 0;
-            _queenOfSauceBadgeText = "КС: —";
-            if (week > 0)
-            {
-                try
-                {
-                    var channel = DataLoader.Tv_CookingChannel(Game1.temporaryContent);
-                    if (channel.TryGetValue(week.ToString(), out string? value))
-                    {
-                        string[] parts = value.Split('/');
-                        if (parts.Length > 1) _queenOfSauceBadgeText = $"КС: {parts[1]}";
-                    }
-                }
-                catch
-                {
-                    _queenOfSauceBadgeText = "КС: повтор";
-                }
-            }
+            _queenOfSauceBadgeVisible = dayOfWeek == 0 || dayOfWeek == 3;
+            _merchantBadgeVisible = false;
 
             if (Game1.getLocationFromName("Forest") is Forest forest && forest.ShouldTravelingMerchantVisitToday())
             {
                 EnsureMerchantStockCache();
-                _merchantBadgeStock = _merchantStockCache.Count;
+                _merchantBadgeVisible = true;
             }
-            else
-            {
-                _merchantBadgeStock = 0;
-            }
-        }
-
-        private int GetQueenOfSauceRerunWeek()
-        {
-            var channel = DataLoader.Tv_CookingChannel(Game1.temporaryContent);
-            var weekToRecipe = new Dictionary<int, string>();
-            foreach (var kvp in channel)
-            {
-                if (int.TryParse(kvp.Key, out int week) && kvp.Value.Length > 0)
-                    weekToRecipe[week] = kvp.Value.Split('/')[0];
-            }
-
-            int max = Math.Min((int)(Game1.stats.DaysPlayed - 3) / 7, 32);
-            var farmers = Game1.getAllFarmers()
-                .Where(f => f != null && f.isCustomized.Value && !f.IsDedicatedPlayer)
-                .ToList();
-            var candidates = new List<int>();
-            for (int i = 1; i <= max; i++)
-            {
-                if (!weekToRecipe.TryGetValue(i, out string? recipe)) continue;
-                if (farmers.Any(f => !f.cookingRecipes.ContainsKey(recipe))) candidates.Add(i);
-            }
-
-            Random random = Utility.CreateDaySaveRandom();
-            if (candidates.Count == 0) return Math.Max(1, 1 + random.Next(Math.Max(1, max)));
-            return candidates[random.Next(candidates.Count)];
         }
 
         private void DrawTravelingMerchantPanel(SpriteBatch b)

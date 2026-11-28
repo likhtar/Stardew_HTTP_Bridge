@@ -9,7 +9,7 @@ Public notes for `Stardew_HTTP_Bridge`: a local HTTP bridge for Stardew Valley t
 - HTTP handler only enqueues into a `ConcurrentQueue`; actions run on the game thread in `OnUpdateTicked` (guards `Context.IsWorldReady`). Never run game code on the HTTP thread.
 - Supported actions (switch in `ExecuteCommand`): `heal`, `spawn_item`, `drink`/`eat`, `cash`, `crash`, `health`, `energy`, `noise`/`sound`, `bomb`, `warp`, `hat`, `shuffle`, `delete`, `speed`, `slug`, `freeze`, `reverse`, `npc`, `fish`, `monster`/`spawn_monster`.
 - Full ID reference (actions, buffs, items, bombs, monsters, sounds, warp locations) lives in `README.md` — keep it there when adding features.
-- Overlay: `ToggleOverlayKey` (default `O`) toggles forecast panels and HUD forecast; `ShowXpPopups` toggles XP popups. Both are editable in-game via `IGenericModConfigMenuApi` (`spacechase0.GenericModConfigMenu`) when GMCM is installed.
+- Overlay: `ToggleOverlayKey` (default `O`) toggles forecast panels and HUD forecast; `ShowXpPopups` toggles XP popups; `ShowSkillProgress` adds numeric `gained/needed` XP under skill names. All are editable in-game via `IGenericModConfigMenuApi` (`spacechase0.GenericModConfigMenu`) when GMCM is installed.
 - HUD messages are in Ukrainian. Code style: `#nullable enable`, no code comments unless asked.
 
 ### Critical design decisions (learned the hard way)
@@ -21,7 +21,8 @@ Public notes for `Stardew_HTTP_Bridge`: a local HTTP bridge for Stardew Valley t
 - **Forecast badges (Bundles & Museum)**: кеш потрібних для бандлів предметів оновлюється не частіше ніж раз на 30 тиків (і при зміні меню); значки (`Б×N`, `Г`) малюються прямокутниками через `GetPixelTexture` і текстом без ігрових текстур.
 - **Overlay placement**: жеоди й скриньки — зліва одна під іншою; мандрівний торговець — справа. Позиції обмежуються `Game1.uiViewport`; панель торговця відкривається тільки коли `Forest.ShouldTravelingMerchantVisitToday()`.
 - **Traveling merchant stock**: у 1.6.15 немає `Utility.getTravelingMerchantStock`; використовуй `ShopBuilder.GetShopStock(Game1.shop_travelingCart)` (`Game1.shop_travelingCart == "Traveler"`), кешуй за `Game1.Date.TotalDays`.
-- **Queen of Sauce badge**: рецепт береться з `DataLoader.Tv_CookingChannel` за тижневим індексом (`DaysPlayed % 224 / 7`, `32` на `0`); у середу (`dayOfMonth % 7 == 3`) індекс повтору рахується за логікою `TV.getRerunWeek()` без виклику protected-методу (не змінюй `Farmer.cookingRecipes`).
+- **Queen of Sauce badge**: лише літери `КС` у неділю (`dayOfMonth % 7 == 0`) і середу (`% 7 == 3`), інакше порожньо. Ніколи не бери текст із `Data/TV/CookingChannel` — там рядок усієї передачі, а не назва рецепта. `МТ` показується тільки в день візиту торговця.
+- **Skill progress**: рядки в `SkillsPage` ідуть у порядку Farming/Mining/Foraging/Fishing/Combat, а `experiencePoints` — 0/3/2/1/4. Позиція тексту рахується з `panelX/panelY` як у `SkillsPage.draw`; пороги — `Farmer.getBaseExperienceForLevel(level + 1)`.
 - **Inventory highlight**: пульсуючі рамки малюються за `InventoryMenu.GetSlotDrawPositions()` (не `ClickableComponent.bounds` — перший рядок має зміщення -12), лише для предметів із `GetBundleNeededCount(item, item.Quality) > 0`.
 
 ## Build

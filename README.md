@@ -12,11 +12,12 @@ Settings live in `config.json` in the mod folder (`Mods/Stardew_HTTP_Bridge/conf
 {
   "Port": 8087,
   "ToggleOverlayKey": "O",
-  "ShowXpPopups": true
+  "ShowXpPopups": true,
+  "ShowSkillProgress": true
 }
 ```
 
-`Port` defaults to `8080` if the file is missing. Restart the game after changing the port. `ToggleOverlayKey` hides/shows the forecast panels and HUD forecast (XP popups are controlled separately by `ShowXpPopups`).
+`Port` defaults to `8080` if the file is missing. Restart the game after changing the port. `ToggleOverlayKey` hides/shows the forecast panels and HUD forecast (XP popups are controlled separately by `ShowXpPopups`). `ShowSkillProgress` adds numeric level progress under skill names in the skills menu.
 
 | Field | Meaning |
 |---|---|
@@ -167,7 +168,8 @@ Unlock conditions for islands (checked by `GameStateQuery.CheckConditions` for r
 
 Клавіша `ToggleOverlayKey` (за замовчуванням `O`) перемикає прогнозні панелі та HUD-прогноз. Налаштування можна змінити через Generic Mod Config Menu: HTTP-порт, клавішу оверлею й `ShowXpPopups`.
 
-- **HUD** (під лічильником грошей): погода на завтра, щоденна удача та баф удачі, день народження жителя, а також бейджі `КС` (сьогоднішній рецепт «Королеви соусів»; у середу — повтор) і `МТ` (наявність мандрівного торговця та кількість товарів). Бейджі оновлюються один раз на день.
+- **HUD** (під лічильником грошей): погода на завтра, щоденна удача та баф удачі, день народження жителя, а також компактні бейджі `КС` (неділя — ефір, середа — повтор) і `МТ` (день візиту мандрівного торговця). В інші дні бейджів немає; оновлюються один раз на день.
+- **Меню навичок**: за `ShowSkillProgress` під кожною назвою навички пишеться `набрано/потрібно` — поточний XP і поріг наступного рівня (на 10-му рівні — поріг 10-го).
 - **XP-попапи**: `ShowXpPopups` вмикає спливаючі `+N` над персонажем у кольорі відповідної навички (тривалість 120 тіків).
 - **Меню інвентаря**: прогноз жеод і таємничих скриньок розташовані ліворуч одна під іншою; панель мандрівного торговця — праворуч і лише в дні його візиту. Предмети, потрібні для незавершених бандлів Community Center, мають пульсуючу рамку в слотах інвентаря (не показуються після Joja або завершення Community Center).
 

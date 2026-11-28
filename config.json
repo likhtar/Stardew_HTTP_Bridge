@@ -2,6 +2,7 @@
   "Port": 8087,
   "ToggleOverlayKey": "O",
   "ShowXpPopups": true,
+  "ShowSkillProgress": true,
   "SyncToolsOnJoin": true,
   "SyncSkillsOnJoin": true,
   "SyncProfessions": false,
