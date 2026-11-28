@@ -1,3 +1,12 @@
 {
-  "Port": 8087
+  "Port": 8087,
+  "SyncToolsOnJoin": true,
+  "SyncFishingRod": false,
+  "SyncSkillsOnJoin": true,
+  "SyncProfessions": false,
+  "SeasonalStarterSeeds": true,
+  "SpringSeedId": "(O)472",
+  "SummerSeedId": "(O)484",
+  "FallSeedId": "(O)491",
+  "WinterSeedId": "(O)PowdermelonSeeds"
 }

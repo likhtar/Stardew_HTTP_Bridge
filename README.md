@@ -135,3 +135,19 @@ Unlock conditions for islands (checked by `GameStateQuery.CheckConditions` for r
 ## Build
 
 `dotnet build -c Release` (net6.0, `Pathoschild.Stardew.ModBuildConfig` 4.1.1).
+
+## Multiplayer Sync Configuration
+
+> **Note:** Synchronization logic for skills, tools, and seasonal starter seeds will be implemented in upcoming steps. Currently only the configuration schema and connection queue stub are present.
+
+| Field | Default | Purpose |
+|---|---|---|
+| `SyncToolsOnJoin` | `true` | Sync host tool upgrade levels to joining players |
+| `SyncFishingRod` | `false` | Include the fishing rod when syncing tools |
+| `SyncSkillsOnJoin` | `true` | Sync host skill levels/XP to joining players |
+| `SyncProfessions` | `false` | Sync host professions alongside skills |
+| `SeasonalStarterSeeds` | `true` | Grant seasonal starter seeds to joining players |
+| `SpringSeedId` | `"(O)472"` | Qualified item ID for Spring starter seeds |
+| `SummerSeedId` | `"(O)484"` | Qualified item ID for Summer starter seeds |
+| `FallSeedId` | `"(O)491"` | Qualified item ID for Fall starter seeds |
+| `WinterSeedId` | `"(O)PowdermelonSeeds"` | Qualified item ID for Winter starter seeds |

@@ -36,6 +36,7 @@ namespace Stardew_HTTP_Bridge
         private HttpListener? _listener;
         private ModConfig _config = null!;
         private readonly ConcurrentQueue<CommandPayload> _commandQueue = new();
+        private readonly ConcurrentQueue<long> _pendingJoins = new();
         private readonly Random _random = new();
         private int _reverseTicks = 0;
         private bool _reverseActive = false;
@@ -159,7 +160,15 @@ namespace Stardew_HTTP_Bridge
             helper.Events.GameLoop.DayStarted += OnDayStarted;
             helper.Events.Display.RenderedHud += OnRenderedHud;
             helper.Events.Display.RenderedActiveMenu += OnRenderedActiveMenu;
+            helper.Events.Multiplayer.PeerConnected += OnPeerConnected;
             StartHttpServer();
+        }
+
+        private void OnPeerConnected(object? sender, PeerConnectedEventArgs e)
+        {
+            if (!Context.IsMainPlayer) return;
+            _pendingJoins.Enqueue(e.Peer.PlayerID);
+            Monitor.Log($"[Multiplayer] Гравець {e.Peer.PlayerID} підключився, додано в чергу синхронізації.", LogLevel.Info);
         }
 
         private void StartHttpServer()
