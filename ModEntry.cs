@@ -45,6 +45,10 @@ namespace Stardew_HTTP_Bridge
         private readonly List<XpPopup> _xpPopups = new();
         private int _merchantCacheTotalDays = -1;
         private readonly List<(Item Item, int Price)> _merchantStockCache = new();
+        private int _hudBadgeDay = -1;
+        private string _queenOfSauceBadgeText = "";
+        private bool _queenOfSauceBadgeActive;
+        private int _merchantBadgeStock = -1;
         private readonly ConcurrentQueue<CommandPayload> _commandQueue = new();
         private readonly ConcurrentQueue<long> _pendingJoins = new();
         private readonly Dictionary<long, int> _joinAttempts = new();
@@ -1060,6 +1064,8 @@ namespace Stardew_HTTP_Bridge
             var dtb = Game1.dayTimeMoneyBox;
             if (dtb == null || !Game1.displayHUD || Game1.eventUp) return;
 
+            RefreshHudBadges();
+
             var font = Game1.smallFont;
             float lineH = font.MeasureString("Ag").Y + 4;
 
@@ -1076,14 +1082,16 @@ namespace Stardew_HTTP_Bridge
                     && c.Birthday_Season == Game1.currentSeason
                     && c.Birthday_Day == Game1.dayOfMonth);
             string? birthdayText = birthday != null ? $"ДН {birthday.displayName}" : null;
+            string merchantText = _merchantBadgeStock > 0 ? $"МТ: {_merchantBadgeStock} шт." : "МТ: —";
 
             float maxW = font.MeasureString(weatherText).X;
             maxW = Math.Max(maxW, font.MeasureString(luckText).X);
             maxW = Math.Max(maxW, font.MeasureString(buffText).X);
             if (birthdayText != null)
                 maxW = Math.Max(maxW, font.MeasureString(birthdayText).X);
+            maxW = Math.Max(maxW, font.MeasureString(_queenOfSauceBadgeText).X + 12f + font.MeasureString(merchantText).X);
 
-            int lineCount = 3 + (birthdayText != null ? 1 : 0);
+            int lineCount = 4 + (birthdayText != null ? 1 : 0);
             float panelW = maxW + 20;
             float panelH = lineCount * lineH + 16;
 
@@ -1109,6 +1117,19 @@ namespace Stardew_HTTP_Bridge
                 y += lineH;
                 Utility.drawTextWithShadow(b, birthdayText, font, new Vector2(textX, y), Color.Gold);
             }
+
+            y += lineH;
+            float queenW = font.MeasureString(_queenOfSauceBadgeText).X;
+            b.Draw(pixel, new Rectangle((int)textX - 3, (int)y - 2, (int)queenW + 8, (int)lineH),
+                _queenOfSauceBadgeActive ? new Color(46, 139, 87) * 0.75f : Color.Black * 0.35f);
+            Utility.drawTextWithShadow(b, _queenOfSauceBadgeText, font, new Vector2(textX, y),
+                _queenOfSauceBadgeActive ? Color.LightGreen : Color.Gray);
+
+            float merchantX = textX + queenW + 12f;
+            b.Draw(pixel, new Rectangle((int)merchantX - 3, (int)y - 2, (int)font.MeasureString(merchantText).X + 8, (int)lineH),
+                _merchantBadgeStock > 0 ? new Color(180, 120, 40) * 0.75f : Color.Black * 0.35f);
+            Utility.drawTextWithShadow(b, merchantText, font, new Vector2(merchantX, y),
+                _merchantBadgeStock > 0 ? Color.Gold : Color.Gray);
         }
 
         private void DrawXpPopups(SpriteBatch b)
@@ -1500,6 +1521,102 @@ namespace Stardew_HTTP_Bridge
             }
         }
 
+        private void EnsureMerchantStockCache()
+        {
+            int today = Game1.Date.TotalDays;
+            if (_merchantCacheTotalDays == today) return;
+
+            _merchantCacheTotalDays = today;
+            _merchantStockCache.Clear();
+            try
+            {
+                var stock = ShopBuilder.GetShopStock(Game1.shop_travelingCart);
+                if (stock == null) return;
+                foreach (var kvp in stock)
+                {
+                    if (kvp.Key is Item item)
+                        _merchantStockCache.Add((item, kvp.Value.Price));
+                }
+            }
+            catch
+            {
+                _merchantStockCache.Clear();
+            }
+        }
+
+        private void RefreshHudBadges()
+        {
+            if (_hudBadgeDay == Game1.Date.TotalDays) return;
+            _hudBadgeDay = Game1.Date.TotalDays;
+
+            int dayOfWeek = Game1.dayOfMonth % 7;
+            int week = 0;
+            if (dayOfWeek == 0)
+            {
+                week = (int)(Game1.stats.DaysPlayed % 224 / 7);
+                if (Game1.stats.DaysPlayed % 224 == 0) week = 32;
+            }
+            else if (dayOfWeek == 3)
+            {
+                week = GetQueenOfSauceRerunWeek();
+            }
+
+            _queenOfSauceBadgeActive = week > 0;
+            _queenOfSauceBadgeText = "КС: —";
+            if (week > 0)
+            {
+                try
+                {
+                    var channel = DataLoader.Tv_CookingChannel(Game1.temporaryContent);
+                    if (channel.TryGetValue(week.ToString(), out string? value))
+                    {
+                        string[] parts = value.Split('/');
+                        if (parts.Length > 1) _queenOfSauceBadgeText = $"КС: {parts[1]}";
+                    }
+                }
+                catch
+                {
+                    _queenOfSauceBadgeText = "КС: повтор";
+                }
+            }
+
+            if (Game1.getLocationFromName("Forest") is Forest forest && forest.ShouldTravelingMerchantVisitToday())
+            {
+                EnsureMerchantStockCache();
+                _merchantBadgeStock = _merchantStockCache.Count;
+            }
+            else
+            {
+                _merchantBadgeStock = 0;
+            }
+        }
+
+        private int GetQueenOfSauceRerunWeek()
+        {
+            var channel = DataLoader.Tv_CookingChannel(Game1.temporaryContent);
+            var weekToRecipe = new Dictionary<int, string>();
+            foreach (var kvp in channel)
+            {
+                if (int.TryParse(kvp.Key, out int week) && kvp.Value.Length > 0)
+                    weekToRecipe[week] = kvp.Value.Split('/')[0];
+            }
+
+            int max = Math.Min((int)(Game1.stats.DaysPlayed - 3) / 7, 32);
+            var farmers = Game1.getAllFarmers()
+                .Where(f => f != null && f.isCustomized.Value && !f.IsDedicatedPlayer)
+                .ToList();
+            var candidates = new List<int>();
+            for (int i = 1; i <= max; i++)
+            {
+                if (!weekToRecipe.TryGetValue(i, out string? recipe)) continue;
+                if (farmers.Any(f => !f.cookingRecipes.ContainsKey(recipe))) candidates.Add(i);
+            }
+
+            Random random = Utility.CreateDaySaveRandom();
+            if (candidates.Count == 0) return Math.Max(1, 1 + random.Next(Math.Max(1, max)));
+            return candidates[random.Next(candidates.Count)];
+        }
+
         private void DrawTravelingMerchantPanel(SpriteBatch b)
         {
             if (Game1.getLocationFromName("Forest") is not Forest forest || !forest.ShouldTravelingMerchantVisitToday())
@@ -1507,28 +1624,7 @@ namespace Stardew_HTTP_Bridge
 
             if (Game1.activeClickableMenu is not GameMenu menu) return;
 
-            int today = Game1.Date.TotalDays;
-            if (_merchantCacheTotalDays != today)
-            {
-                _merchantCacheTotalDays = today;
-                _merchantStockCache.Clear();
-                try
-                {
-                    var stock = ShopBuilder.GetShopStock(Game1.shop_travelingCart);
-                    if (stock != null)
-                    {
-                        foreach (var kvp in stock)
-                        {
-                            if (kvp.Key is Item item)
-                                _merchantStockCache.Add((item, kvp.Value.Price));
-                        }
-                    }
-                }
-                catch
-                {
-                    return;
-                }
-            }
+            EnsureMerchantStockCache();
 
             if (_merchantStockCache.Count == 0) return;
 
