@@ -6,15 +6,17 @@ Send a POST request to `http://127.0.0.1:8080/stardew/` (or your configured port
 
 ## Configuration
 
-The port is set in `config.json` in the mod folder (`Mods/Stardew_HTTP_Bridge/config.json`):
+Settings live in `config.json` in the mod folder (`Mods/Stardew_HTTP_Bridge/config.json`). The overlay options can also be edited in-game with [Generic Mod Config Menu](https://www.nexusmods.com/stardewvalley/mods/5098) (if installed):
 
 ```json
 {
-  "Port": 8087
+  "Port": 8087,
+  "ToggleOverlayKey": "O",
+  "ShowXpPopups": true
 }
 ```
 
-Default is `8080` if the file is missing. Restart the game after changing the port.
+`Port` defaults to `8080` if the file is missing. Restart the game after changing the port. `ToggleOverlayKey` hides/shows the forecast panels and HUD forecast (XP popups are controlled separately by `ShowXpPopups`).
 
 | Field | Meaning |
 |---|---|
@@ -160,3 +162,13 @@ Unlock conditions for islands (checked by `GameStateQuery.CheckConditions` for r
 Обмеження:
 - Інгредієнти з від'ємним ID (категорії), консервовані предмети, бандли Єнотів і бандли з частково обов'язковими слотами не враховуються (усі слоти в рядку бандла вважаються обов'язковими).
 - Якщо обрано шлях Joja (`JojaMember`) або Community Center уже завершено, значки бандлів не показуються.
+
+## Оверлей
+
+Клавіша `ToggleOverlayKey` (за замовчуванням `O`) перемикає прогнозні панелі та HUD-прогноз. Налаштування можна змінити через Generic Mod Config Menu: HTTP-порт, клавішу оверлею й `ShowXpPopups`.
+
+- **HUD** (під лічильником грошей): погода на завтра, щоденна удача та баф удачі, день народження жителя, а також бейджі `КС` (сьогоднішній рецепт «Королеви соусів»; у середу — повтор) і `МТ` (наявність мандрівного торговця та кількість товарів). Бейджі оновлюються один раз на день.
+- **XP-попапи**: `ShowXpPopups` вмикає спливаючі `+N` над персонажем у кольорі відповідної навички (тривалість 120 тіків).
+- **Меню інвентаря**: прогноз жеод і таємничих скриньок розташовані ліворуч одна під іншою; панель мандрівного торговця — праворуч і лише в дні його візиту. Предмети, потрібні для незавершених бандлів Community Center, мають пульсуючу рамку в слотах інвентаря (не показуються після Joja або завершення Community Center).
+
+Усі панелі обмежуються межами `Game1.uiViewport` і не перекривають HUD під час подій.
