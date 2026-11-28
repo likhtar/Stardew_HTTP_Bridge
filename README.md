@@ -138,14 +138,13 @@ Unlock conditions for islands (checked by `GameStateQuery.CheckConditions` for r
 
 ## Multiplayer Sync Configuration
 
-> **Note:** Skill synchronization on join (`SyncSkillsOnJoin`, raise-only to match host levels and XP) is now active. Tool and seasonal starter seed synchronization will be implemented in upcoming steps.
+> **Note:** Skills, tools (`Axe`, `Hoe`, `Pickaxe`, `WateringCan`, raise-only), and seasonal starter seeds in the cabin giftbox are synchronized when a player joins. Profession sync is not implemented (`SyncProfessions` is reserved and logs a warning when enabled). Default seed IDs: Spring `(O)472`, Summer `(O)484`, Fall `(O)491`, Winter `(O)PowdermelonSeeds`.
 
 | Field | Default | Purpose |
 |---|---|---|
 | `SyncToolsOnJoin` | `true` | Sync host tool upgrade levels to joining players |
-| `SyncFishingRod` | `false` | Include the fishing rod when syncing tools |
 | `SyncSkillsOnJoin` | `true` | Sync host skill levels/XP to joining players |
-| `SyncProfessions` | `false` | Sync host professions alongside skills |
+| `SyncProfessions` | `false` | Reserved; logs a warning if enabled (not implemented) |
 | `SeasonalStarterSeeds` | `true` | Grant seasonal starter seeds to joining players |
 | `SpringSeedId` | `"(O)472"` | Qualified item ID for Spring starter seeds |
 | `SummerSeedId` | `"(O)484"` | Qualified item ID for Summer starter seeds |

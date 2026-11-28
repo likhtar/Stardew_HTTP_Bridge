@@ -6,7 +6,6 @@ namespace Stardew_HTTP_Bridge
     {
         public int Port { get; set; } = 8080;
         public bool SyncToolsOnJoin { get; set; } = true;
-        public bool SyncFishingRod { get; set; } = false;
         public bool SyncSkillsOnJoin { get; set; } = true;
         public bool SyncProfessions { get; set; } = false;
         public bool SeasonalStarterSeeds { get; set; } = true;

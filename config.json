@@ -1,7 +1,6 @@
 {
   "Port": 8087,
   "SyncToolsOnJoin": true,
-  "SyncFishingRod": false,
   "SyncSkillsOnJoin": true,
   "SyncProfessions": false,
   "SeasonalStarterSeeds": true,

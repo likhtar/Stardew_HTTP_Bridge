@@ -14,9 +14,11 @@ using StardewModdingAPI;
 using StardewModdingAPI.Events;
 using StardewValley;
 using StardewValley.Buffs;
+using StardewValley.Locations;
 using StardewValley.Menus;
 using StardewValley.Monsters;
 using StardewValley.Objects;
+using StardewValley.Tools;
 
 namespace Stardew_HTTP_Bridge
 {
@@ -206,6 +208,18 @@ namespace Stardew_HTTP_Bridge
                 {
                     SyncSkills(farmer!);
                 }
+                if (_config.SyncProfessions)
+                {
+                    Monitor.Log("[Multiplayer] Синхронізацію професій не реалізовано.", LogLevel.Warn);
+                }
+                if (_config.SyncToolsOnJoin)
+                {
+                    SyncTools(farmer!);
+                }
+                if (_config.SeasonalStarterSeeds)
+                {
+                    SyncSeasonalSeeds(farmer!);
+                }
             }
         }
 
@@ -240,6 +254,106 @@ namespace Stardew_HTTP_Bridge
             else
             {
                 Monitor.Log($"[Multiplayer] Для {guest.Name} скіли вже не нижчі за хостові.", LogLevel.Info);
+            }
+        }
+
+        private void SyncTools(Farmer guest)
+        {
+            var toolTypes = new (string Name, Func<Item?, bool> Match)[]
+            {
+                ("Сокира", i => i is Axe),
+                ("Мотика", i => i is Hoe),
+                ("Кайло", i => i is Pickaxe),
+                ("Лійка", i => i is WateringCan)
+            };
+
+            List<string> upgraded = new();
+            foreach (var (name, match) in toolTypes)
+            {
+                Tool? hostTool = Game1.player.Items.FirstOrDefault(match) as Tool;
+                Tool? guestTool = guest.Items.FirstOrDefault(match) as Tool;
+                if (hostTool == null || guestTool == null) continue;
+
+                if (hostTool.UpgradeLevel > guestTool.UpgradeLevel)
+                {
+                    guestTool.UpgradeLevel = hostTool.UpgradeLevel;
+                    upgraded.Add($"{name} (рівень {hostTool.UpgradeLevel})");
+                }
+            }
+
+            if (upgraded.Count > 0)
+            {
+                Monitor.Log($"[Multiplayer] Підвищено інструменти для {guest.Name}: {string.Join(", ", upgraded)}.", LogLevel.Info);
+            }
+            else
+            {
+                Monitor.Log($"[Multiplayer] Для {guest.Name} інструменти вже не нижчі за хостові.", LogLevel.Info);
+            }
+        }
+
+        private Cabin? FindCabin(Farmer guest)
+        {
+            Cabin? cabin = Game1.getLocationFromName(guest.homeLocation.Value) as Cabin;
+            return cabin ?? Game1.locations.OfType<Cabin>().FirstOrDefault(c => c.OwnerId == guest.UniqueMultiplayerID);
+        }
+
+        private void SyncSeasonalSeeds(Farmer guest)
+        {
+            Cabin? cabin = FindCabin(guest);
+            if (cabin == null)
+            {
+                Monitor.Log($"[Multiplayer] Кабіну для гравця {guest.Name} не знайдено.", LogLevel.Warn);
+                return;
+            }
+
+            Chest? giftBox = cabin.objects.Values.OfType<Chest>().FirstOrDefault(c => c.giftboxIsStarterGift.Value);
+            if (giftBox == null)
+            {
+                Monitor.Log($"[Multiplayer] Стартовий пакунок у кабіні {guest.Name} відсутній (уже відкрито).", LogLevel.Info);
+                return;
+            }
+
+            string? seasonalId = Game1.currentSeason switch
+            {
+                "spring" => _config.SpringSeedId,
+                "summer" => _config.SummerSeedId,
+                "fall" => _config.FallSeedId,
+                "winter" => _config.WinterSeedId,
+                _ => null
+            };
+            if (string.IsNullOrWhiteSpace(seasonalId))
+            {
+                Monitor.Log($"[Multiplayer] Невідомий сезон '{Game1.currentSeason}', заміну стартового насіння скасовано.", LogLevel.Warn);
+                return;
+            }
+            if (!ItemRegistry.Exists(seasonalId))
+            {
+                Monitor.Log($"[Multiplayer] Недійсний ID сезонного насіння '{seasonalId}', заміну скасовано.", LogLevel.Warn);
+                return;
+            }
+
+            bool replacedAny = false;
+            for (int i = 0; i < giftBox.Items.Count; i++)
+            {
+                if (giftBox.Items[i] is StardewValley.Object obj && obj.Category == StardewValley.Object.SeedsCategory)
+                {
+                    if (obj.QualifiedItemId == seasonalId) continue;
+
+                    int stack = obj.Stack;
+                    Item? replacement = ItemRegistry.Create(seasonalId, stack);
+                    if (replacement == null) continue;
+
+                    string oldName = obj.DisplayName;
+                    string oldId = obj.QualifiedItemId;
+                    giftBox.Items[i] = replacement;
+                    replacedAny = true;
+                    Monitor.Log($"[Multiplayer] Для {guest.Name} замінено стартове насіння {oldName} ({oldId}) x{stack} на {replacement.DisplayName} ({seasonalId}) x{stack}.", LogLevel.Info);
+                }
+            }
+
+            if (!replacedAny)
+            {
+                Monitor.Log($"[Multiplayer] Для {guest.Name} заміна стартового насіння не потрібна.", LogLevel.Info);
             }
         }
 
